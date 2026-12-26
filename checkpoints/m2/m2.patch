@@ -1,0 +1,290 @@
+diff -ruN a/environment/app/commission_netter.py b/environment/app/commission_netter.py
+--- a/environment/app/commission_netter.py	2026-12-26 22:03:03.505087210 +0800
++++ b/environment/app/commission_netter.py	2026-12-26 22:08:23.495927825 +0800
+@@ -1,5 +1,5 @@
+ # SPDX-License-Identifier: MIT
+-"""M2: Progressive volume-tier commission netting engine (baseline skeleton)."""
++"""M2: Progressive volume-tier commission netting engine."""
+ 
+ from __future__ import annotations
+ 
+@@ -10,8 +10,17 @@
+ from sqlalchemy import text
+ from sqlalchemy.orm import Session
+ 
++from app.clock import parse_utc
++from app.ledger import LedgerLeg, post_journal
+ from app.models import CommissionTier, ReleaseNettingResult, TierSlice
+-from app.money import validate_currency
++from app.money import (
++    BPS_DENOMINATOR,
++    ZERO,
++    ValidationError,
++    round_half_even_minor,
++    to_minor_decimal,
++    validate_currency,
++)
+ 
+ __all__ = [
+     "CommissionTier",
+@@ -28,12 +37,8 @@
+     ccy = validate_currency(currency)
+     rows = session.execute(
+         text(
+-            """
+-            SELECT tier_code, min_volume_minor, max_volume_minor, rate_bps
+-            FROM commission_tiers
+-            WHERE currency = :ccy
+-            ORDER BY min_volume_minor ASC
+-            """
++            "SELECT tier_code, min_volume_minor, max_volume_minor, rate_bps "
++            "FROM commission_tiers WHERE currency = :ccy ORDER BY min_volume_minor ASC"
+         ),
+         {"ccy": ccy},
+     ).mappings().all()
+@@ -56,7 +61,101 @@
+     tiers: Sequence[CommissionTier],
+ ) -> tuple[Decimal, Decimal, list[TierSlice]]:
+     """Compute progressive marginal commission across tiers in exact Decimal."""
+-    raise NotImplementedError("M2 progressive volume-tier commission netting is not implemented")
++    cursor = to_minor_decimal(mtd_volume_minor, allow_zero=True)
++    remaining = to_minor_decimal(release_minor)
++    if not tiers:
++        raise ValidationError("Commission tier schedule must not be empty")
++
++    slices: list[TierSlice] = []
++    for tier in sorted(tiers, key=lambda t: t.min_volume_minor):
++        if remaining <= ZERO:
++            break
++        if tier.max_volume_minor is not None and cursor >= tier.max_volume_minor:
++            continue
++        bracket_start = max(cursor, tier.min_volume_minor)
++        if tier.max_volume_minor is None:
++            take = remaining
++        else:
++            capacity = tier.max_volume_minor - bracket_start
++            take = min(remaining, capacity)
++        if take <= ZERO:
++            continue
++
++        slice_fee = round_half_even_minor((take * tier.rate_bps) / BPS_DENOMINATOR)
++        slices.append(TierSlice(tier.tier_code, take, tier.rate_bps, slice_fee))
++        cursor += take
++        remaining -= take
++
++    if remaining != ZERO:
++        raise ValidationError(f"Unallocated release volume after tier walk: {remaining}")
++
++    fee_minor = sum((s.fee_minor for s in slices), ZERO)
++    net_minor = release_minor - fee_minor
++    if net_minor < ZERO:
++        raise ValidationError(f"Commission fee {fee_minor} exceeded release {release_minor}")
++    return fee_minor, net_minor, slices
++
++
++def _load_existing_release(session: Session, tranche: dict[str, object]) -> ReleaseNettingResult:
++    tranche_id = str(tranche["tranche_id"])
++    rows = session.execute(
++        text(
++            "SELECT month_key, tier_code, slice_minor, rate_bps, fee_minor, journal_id "
++            "FROM commission_allocations WHERE tranche_id = :tid ORDER BY allocation_id ASC"
++        ),
++        {"tid": tranche_id},
++    ).mappings().all()
++    slices = tuple(
++        TierSlice(
++            str(r["tier_code"]),
++            Decimal(r["slice_minor"]),
++            Decimal(r["rate_bps"]),
++            Decimal(r["fee_minor"]),
++        )
++        for r in rows
++    )
++    released = Decimal(tranche["released_minor"])
++    fee = sum((s.fee_minor for s in slices), ZERO)
++    mkey = str(rows[0]["month_key"]) if rows else tranche["released_at"].strftime("%Y-%m")
++    jid = int(rows[0]["journal_id"]) if rows else None
++    return ReleaseNettingResult(
++        tranche_id, str(tranche["order_id"]), str(tranche["merchant_id"]),
++        str(tranche["currency"]).strip(), mkey, released, fee, released - fee, slices, jid, True,
++    )
++
++
++def _advance_mtd_volume(
++    session: Session, merchant_id: str, currency: str, month_key: str, delta: Decimal
++) -> Decimal:
++    params = {"merchant_id": merchant_id, "currency": currency, "month_key": month_key}
++    session.execute(
++        text(
++            "INSERT INTO merchant_volume_mtd "
++            "(merchant_id, currency, month_key, released_volume_minor) "
++            "VALUES (:merchant_id, :currency, :month_key, 0) "
++            "ON CONFLICT (merchant_id, currency, month_key) DO NOTHING"
++        ),
++        params,
++    )
++    mtd_before = Decimal(
++        session.execute(
++            text(
++                "SELECT released_volume_minor FROM merchant_volume_mtd "
++                "WHERE merchant_id = :merchant_id AND currency = :currency "
++                "AND month_key = :month_key FOR UPDATE"
++            ),
++            params,
++        ).scalar_one()
++    )
++    session.execute(
++        text(
++            "UPDATE merchant_volume_mtd "
++            "SET released_volume_minor = released_volume_minor + :delta "
++            "WHERE merchant_id = :merchant_id AND currency = :currency AND month_key = :month_key"
++        ),
++        {**params, "delta": delta},
++    )
++    return mtd_before
+ 
+ 
+ def net_and_release_tranche(
+@@ -67,4 +166,84 @@
+     tiers: Sequence[CommissionTier] | None = None,
+ ) -> ReleaseNettingResult:
+     """Atomically release a due escrow tranche with progressive commission netting."""
+-    raise NotImplementedError("M2 net_and_release_tranche is not implemented")
++    ts = parse_utc(released_at)
++    tranche = session.execute(
++        text(
++            "SELECT tranche_id, order_id, merchant_id, currency, scheduled_minor, released_minor, "
++            "clawed_back_minor, available_minor, status, released_at "
++            "FROM escrow_tranches WHERE tranche_id = :tid FOR UPDATE"
++        ),
++        {"tid": tranche_id},
++    ).mappings().one_or_none()
++    if tranche is None:
++        raise ValidationError(f"Escrow tranche not found: {tranche_id}")
++
++    if tranche["status"] == "RELEASED":
++        return _load_existing_release(session, dict(tranche))
++
++    ccy = str(tranche["currency"]).strip()
++    merchant_id = str(tranche["merchant_id"])
++    order_id = str(tranche["order_id"])
++    month_key = ts.strftime("%Y-%m")
++    available_minor = Decimal(tranche["available_minor"])
++
++    if tranche["status"] == "CLAWED_BACK" or available_minor == ZERO:
++        if tranche["status"] != "CLAWED_BACK":
++            session.execute(
++                text("UPDATE escrow_tranches SET status = 'CLAWED_BACK' WHERE tranche_id = :id"),
++                {"id": tranche_id},
++            )
++        return ReleaseNettingResult(
++            tranche_id, order_id, merchant_id, ccy, month_key, ZERO, ZERO, ZERO, (), None, False
++        )
++
++    mtd_before = _advance_mtd_volume(session, merchant_id, ccy, month_key, available_minor)
++    active_tiers = tiers if tiers is not None else load_tiers(session, ccy)
++    fee_minor, net_minor, slices = compute_tiered_commission(
++        mtd_before, available_minor, active_tiers
++    )
++    session.execute(
++        text(
++            "UPDATE escrow_tranches SET released_minor = :rel, available_minor = 0, "
++            "status = 'RELEASED', released_at = :ts WHERE tranche_id = :tid"
++        ),
++        {"rel": available_minor, "ts": ts, "tid": tranche_id},
++    )
++
++    legs: list[LedgerLeg] = [
++        LedgerLeg("ESCROW_LIABILITY", ccy, "DR", available_minor, merchant_id=merchant_id)
++    ]
++    if fee_minor > ZERO:
++        legs.append(LedgerLeg("PLATFORM_FEE_REVENUE", ccy, "CR", fee_minor))
++    if net_minor > ZERO:
++        legs.append(LedgerLeg("MERCHANT_PAYABLE", ccy, "CR", net_minor, merchant_id=merchant_id))
++
++    journal_id = post_journal(
++        session,
++        idempotency_key=f"RELEASE:{tranche_id}",
++        event_type="RELEASE_NETTING",
++        currency=ccy,
++        reference_id=tranche_id,
++        posted_at=ts,
++        legs=legs,
++    )
++    session.execute(
++        text(
++            "INSERT INTO commission_allocations "
++            "(tranche_id, merchant_id, currency, month_key, tier_code, slice_minor, "
++            "rate_bps, fee_minor, journal_id) VALUES "
++            "(:tid, :mid, :ccy, :mkey, :code, :smin, :bps, :fee, :jid)"
++        ),
++        [
++            {
++                "tid": tranche_id, "mid": merchant_id, "ccy": ccy, "mkey": month_key,
++                "code": sl.tier_code, "smin": sl.slice_minor, "bps": sl.rate_bps,
++                "fee": sl.fee_minor, "jid": journal_id,
++            }
++            for sl in slices
++        ],
++    )
++    return ReleaseNettingResult(
++        tranche_id, order_id, merchant_id, ccy, month_key,
++        available_minor, fee_minor, net_minor, tuple(slices), journal_id, False,
++    )
+diff -ruN a/environment/app/escrow_book.py b/environment/app/escrow_book.py
+--- a/environment/app/escrow_book.py	2026-12-26 22:03:03.465086855 +0800
++++ b/environment/app/escrow_book.py	2026-12-26 22:08:23.495927825 +0800
+@@ -1,5 +1,5 @@
+ # SPDX-License-Identifier: MIT
+-"""M1: Multi-party escrow schedule construction, capture, and release orchestration."""
++"""M1+M2: Escrow book with preloaded tier netting and batch order status refresh."""
+ 
+ from __future__ import annotations
+ 
+@@ -13,10 +13,11 @@
+ from app.escrow_queries import (
+     get_order_escrow_summary,
+     list_due_tranches,
++    refresh_order_release_status,
+     verify_order_escrow_conservation,
+ )
+ from app.ledger import LedgerLeg, post_journal
+-from app.models import OrderCaptureResult, ScheduledTranche
++from app.models import CommissionTier, OrderCaptureResult, ScheduledTranche
+ from app.money import (
+     ZERO,
+     ValidationError,
+@@ -199,12 +200,27 @@
+     as_of: datetime | str,
+     currency: str | None = None,
+ ) -> list[object]:
+-    """Release all due HELD tranches (M1 baseline: delegates to M2 commission_netter)."""
+-    from app.commission_netter import net_and_release_tranche
++    """Release all due HELD tranches via M2 progressive tiered netting."""
++    from app.commission_netter import load_tiers, net_and_release_tranche
+ 
+     cutoff = parse_utc(as_of)
+     due = list_due_tranches(session, cutoff, currency=currency)
+-    return [
+-        net_and_release_tranche(session, str(row["tranche_id"]), released_at=cutoff)
+-        for row in due
+-    ]
++    tiers_cache: dict[str, list[CommissionTier]] = {}
++    touched_orders: set[str] = set()
++    results: list[object] = []
++
++    for row in due:
++        ccy = str(row["currency"]).strip()
++        if ccy not in tiers_cache:
++            tiers_cache[ccy] = load_tiers(session, ccy)
++        result = net_and_release_tranche(
++            session,
++            str(row["tranche_id"]),
++            released_at=cutoff,
++            tiers=tiers_cache[ccy],
++        )
++        touched_orders.add(str(row["order_id"]))
++        results.append(result)
++
++    refresh_order_release_status(session, touched_orders)
++    return results

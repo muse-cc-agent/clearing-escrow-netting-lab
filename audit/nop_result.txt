@@ -1,0 +1,322 @@
+ Container ch16868-db-1 Running 
+ Container ch16868-db-1 Waiting 
+ Container ch16868-db-1 Healthy 
+ Container ch16868-grader-run-cc8500485053 Creating 
+ Container ch16868-grader-run-cc8500485053 Created 
+..FFFFFFFFF                                                              [100%]
+=================================== FAILURES ===================================
+___________ test_m2_progressive_tiers_straddle_and_bankers_rounding ____________
+
+    def test_m2_progressive_tiers_straddle_and_bankers_rounding() -> None:
+        tiers = [
+            CommissionTier("TIER_1", Decimal("0"), Decimal("1000000"), Decimal("300")),
+            CommissionTier("TIER_2", Decimal("1000000"), Decimal("5000000"), Decimal("225")),
+            CommissionTier("TIER_3", Decimal("5000000"), Decimal("20000000"), Decimal("150")),
+            CommissionTier("TIER_4", Decimal("20000000"), None, Decimal("100")),
+        ]
+>       fee, net, slices = compute_tiered_commission(Decimal("950000"), Decimal("200000"), tiers)
+
+/tests/test_outputs.py:75: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+mtd_volume_minor = Decimal('950000'), release_minor = Decimal('200000')
+tiers = [CommissionTier(tier_code='TIER_1', min_volume_minor=Decimal('0'), max_volume_minor=Decimal('1000000'), rate_bps=Decim...mmissionTier(tier_code='TIER_4', min_volume_minor=Decimal('20000000'), max_volume_minor=None, rate_bps=Decimal('100'))]
+
+    def compute_tiered_commission(
+        mtd_volume_minor: Decimal,
+        release_minor: Decimal,
+        tiers: Sequence[CommissionTier],
+    ) -> tuple[Decimal, Decimal, list[TierSlice]]:
+        """Compute progressive marginal commission across tiers in exact Decimal."""
+>       raise NotImplementedError("M2 progressive volume-tier commission netting is not implemented")
+E       NotImplementedError: M2 progressive volume-tier commission netting is not implemented
+
+environment/app/commission_netter.py:59: NotImplementedError
+___________ test_m2_tranche_release_idempotency_and_mtd_progression ____________
+
+clean_db = <function session_scope at 0x7ff41c78f920>
+
+    def test_m2_tranche_release_idempotency_and_mtd_progression(clean_db: Any) -> None:
+        t0 = datetime(2026, 2, 1, 8, 0, 0, tzinfo=UTC)
+        with clean_db() as session:
+            capture_order(
+                session, order_id="ORD-M2-001", merchant_id="MCH-TEST-A", currency="USD",
+                gross_minor=Decimal("900000"), order_type="STANDARD", captured_at=t0,
+            )
+            capture_order(
+                session, order_id="ORD-M2-002", merchant_id="MCH-TEST-A", currency="USD",
+                gross_minor=Decimal("300000"), order_type="STANDARD",
+                captured_at=t0 + timedelta(hours=1),
+            )
+        t_rel = t0 + timedelta(days=3)
+        with clean_db() as session:
+>           res = release_due_tranches(session, t_rel, currency="USD")
+
+/tests/test_outputs.py:110: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+environment/app/escrow_book.py:208: in release_due_tranches
+    net_and_release_tranche(session, str(row["tranche_id"]), released_at=cutoff)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+session = <sqlalchemy.orm.session.Session object at 0x7ff41b5c7290>
+tranche_id = 'ORD-M2-001-T1'
+
+    def net_and_release_tranche(
+        session: Session,
+        tranche_id: str,
+        *,
+        released_at: datetime | str,
+        tiers: Sequence[CommissionTier] | None = None,
+    ) -> ReleaseNettingResult:
+        """Atomically release a due escrow tranche with progressive commission netting."""
+>       raise NotImplementedError("M2 net_and_release_tranche is not implemented")
+E       NotImplementedError: M2 net_and_release_tranche is not implemented
+
+environment/app/commission_netter.py:70: NotImplementedError
+______ test_m2_full_seeded_2200_orders_release_hits_all_tiers_zero_drift _______
+
+seeded_db = {'currencies': ['USD', 'EUR', 'GBP'], 'fingerprint_sha256': '5bffa58c6eaf409eae27bde4c46ae529b68af26aa0f5264a7df9dbdea2a215ea', 'merchants': 45, 'orders': 2200, ...}
+
+    def test_m2_full_seeded_2200_orders_release_hits_all_tiers_zero_drift(
+        seeded_db: dict[str, object],
+    ) -> None:
+        with session_scope() as session:
+>           released = release_due_tranches(session, "2026-03-31T23:59:59+00:00")
+
+/tests/test_outputs.py:139: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+environment/app/escrow_book.py:208: in release_due_tranches
+    net_and_release_tranche(session, str(row["tranche_id"]), released_at=cutoff)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+session = <sqlalchemy.orm.session.Session object at 0x7ff41b3f16a0>
+tranche_id = 'ORD-20265168-01164-T1'
+
+    def net_and_release_tranche(
+        session: Session,
+        tranche_id: str,
+        *,
+        released_at: datetime | str,
+        tiers: Sequence[CommissionTier] | None = None,
+    ) -> ReleaseNettingResult:
+        """Atomically release a due escrow tranche with progressive commission netting."""
+>       raise NotImplementedError("M2 net_and_release_tranche is not implemented")
+E       NotImplementedError: M2 net_and_release_tranche is not implemented
+
+environment/app/commission_netter.py:70: NotImplementedError
+________ test_m3_chargeback_waterfall_escrow_payable_deficit_and_retry _________
+
+clean_db = <function session_scope at 0x7ff41c78f920>
+
+    def test_m3_chargeback_waterfall_escrow_payable_deficit_and_retry(clean_db: Any) -> None:
+>       run_m3_waterfall_scenario(clean_db)
+
+/tests/test_outputs.py:157: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/tests/helpers.py:36: in run_m3_waterfall_scenario
+    release_due_tranches(session, t0 + timedelta(days=3), currency="USD")
+environment/app/escrow_book.py:208: in release_due_tranches
+    net_and_release_tranche(session, str(row["tranche_id"]), released_at=cutoff)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+session = <sqlalchemy.orm.session.Session object at 0x7ff41b3f08c0>
+tranche_id = 'ORD-CB-1-T1'
+
+    def net_and_release_tranche(
+        session: Session,
+        tranche_id: str,
+        *,
+        released_at: datetime | str,
+        tiers: Sequence[CommissionTier] | None = None,
+    ) -> ReleaseNettingResult:
+        """Atomically release a due escrow tranche with progressive commission netting."""
+>       raise NotImplementedError("M2 net_and_release_tranche is not implemented")
+E       NotImplementedError: M2 net_and_release_tranche is not implemented
+
+environment/app/commission_netter.py:70: NotImplementedError
+____ test_m3_stage_a_takes_latest_release_tranche_first_and_partial_release ____
+
+clean_db = <function session_scope at 0x7ff41c78f920>
+
+    def test_m3_stage_a_takes_latest_release_tranche_first_and_partial_release(clean_db: Any) -> None:
+        t0 = datetime(2026, 2, 1, 0, 0, 0, tzinfo=UTC)
+        with clean_db() as session:
+            capture_order(
+                session, order_id="ORD-HV-1", merchant_id="MCH-TEST-A", currency="USD",
+                gross_minor=Decimal("100000"), order_type="HIGH_VALUE_HOLD", captured_at=t0,
+            )
+>           res = process_chargeback(
+                session, dispute_id="DSP-HV-1", order_id="ORD-HV-1",
+                principal_minor=Decimal("30000"), dispute_fee_minor=ZERO,
+                opened_at=t0 + timedelta(days=1),
+            )
+
+/tests/test_outputs.py:167: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+session = <sqlalchemy.orm.session.Session object at 0x7ff41ae91fa0>
+
+    def process_chargeback(
+        session: Session,
+        *,
+        dispute_id: str,
+        order_id: str,
+        principal_minor: Decimal | int | str,
+        dispute_fee_minor: Decimal | int | str = Decimal("0"),
+        reason_code: str = "FRAUD",
+        opened_at: datetime | str,
+    ) -> ChargebackResult:
+        """Process a buyer dispute chargeback with deterministic waterfall recovery and idempotency."""
+>       raise NotImplementedError("M3 chargeback clawback engine is not implemented")
+E       NotImplementedError: M3 chargeback clawback engine is not implemented
+
+environment/app/chargeback_engine.py:31: NotImplementedError
+___________ test_m4_payout_offset_and_idempotent_bank_reconciliation ___________
+
+clean_db = <function session_scope at 0x7ff41c78f920>
+
+    def test_m4_payout_offset_and_idempotent_bank_reconciliation(clean_db: Any) -> None:
+>       run_m4_recon_scenario(clean_db)
+
+/tests/test_outputs.py:193: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/tests/helpers.py:90: in run_m4_recon_scenario
+    release_due_tranches(session, t0 + timedelta(days=3), currency="USD")
+environment/app/escrow_book.py:208: in release_due_tranches
+    net_and_release_tranche(session, str(row["tranche_id"]), released_at=cutoff)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+session = <sqlalchemy.orm.session.Session object at 0x7ff41ae93170>
+tranche_id = 'ORD-BK-1-T1'
+
+    def net_and_release_tranche(
+        session: Session,
+        tranche_id: str,
+        *,
+        released_at: datetime | str,
+        tiers: Sequence[CommissionTier] | None = None,
+    ) -> ReleaseNettingResult:
+        """Atomically release a due escrow tranche with progressive commission netting."""
+>       raise NotImplementedError("M2 net_and_release_tranche is not implemented")
+E       NotImplementedError: M2 net_and_release_tranche is not implemented
+
+environment/app/commission_netter.py:70: NotImplementedError
+____________ test_m4_payout_batch_sweeps_direct_clawback_receivable ____________
+
+clean_db = <function session_scope at 0x7ff41c78f920>
+
+    def test_m4_payout_batch_sweeps_direct_clawback_receivable(clean_db: Any) -> None:
+        t0 = datetime(2026, 2, 1, 0, 0, 0, tzinfo=UTC)
+        with clean_db() as session:
+            capture_order(
+                session, order_id="ORD-OFF-1", merchant_id="MCH-TEST-B", currency="EUR",
+                gross_minor=Decimal("100000"), order_type="STANDARD", captured_at=t0,
+            )
+>           release_due_tranches(session, t0 + timedelta(days=3), currency="EUR")
+
+/tests/test_outputs.py:203: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+environment/app/escrow_book.py:208: in release_due_tranches
+    net_and_release_tranche(session, str(row["tranche_id"]), released_at=cutoff)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+session = <sqlalchemy.orm.session.Session object at 0x7ff41ae93b00>
+tranche_id = 'ORD-OFF-1-T1'
+
+    def net_and_release_tranche(
+        session: Session,
+        tranche_id: str,
+        *,
+        released_at: datetime | str,
+        tiers: Sequence[CommissionTier] | None = None,
+    ) -> ReleaseNettingResult:
+        """Atomically release a due escrow tranche with progressive commission netting."""
+>       raise NotImplementedError("M2 net_and_release_tranche is not implemented")
+E       NotImplementedError: M2 net_and_release_tranche is not implemented
+
+environment/app/commission_netter.py:70: NotImplementedError
+_________ test_m4_unmatched_and_amount_mismatch_strict_zero_tolerance __________
+
+clean_db = <function session_scope at 0x7ff41c78f920>
+
+    def test_m4_unmatched_and_amount_mismatch_strict_zero_tolerance(clean_db: Any) -> None:
+        t0 = datetime(2026, 2, 1, 0, 0, 0, tzinfo=UTC)
+        with clean_db() as session:
+            capture_order(
+                session, order_id="ORD-TOL-1", merchant_id="MCH-TEST-C", currency="GBP",
+                gross_minor=Decimal("10000"), order_type="STANDARD", captured_at=t0,
+            )
+>           summary = reconcile_bank_file(
+                session,
+                file_id="BANK-TOL-1",
+                lines=[
+                    BankSettlementLine(
+                        "BNK-TOL-1", "CAPTURE_SETTLED", "ORD-TOL-1", "GBP",
+                        Decimal("10001"), date(2026, 2, 2),
+                    )
+                ],
+                imported_at=t0 + timedelta(days=1),
+            )
+
+/tests/test_outputs.py:234: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+session = <sqlalchemy.orm.session.Session object at 0x7ff41ae93290>
+
+    def reconcile_bank_file(
+        session: Session,
+        *,
+        file_id: str,
+        lines: Sequence[BankSettlementLine],
+        imported_at: datetime | str,
+    ) -> ReconSummary:
+        """Idempotently reconcile bank settlement lines 1-to-1 against clearing ledger rows."""
+>       raise NotImplementedError("M4 reconcile_bank_file is not implemented")
+E       NotImplementedError: M4 reconcile_bank_file is not implemented
+
+environment/app/bank_recon.py:43: NotImplementedError
+____________________ test_api_end_to_end_clearing_lifecycle ____________________
+
+clean_db = <function session_scope at 0x7ff41c78f920>
+
+    def test_api_end_to_end_clearing_lifecycle(clean_db: Any) -> None:
+>       run_api_lifecycle_scenario()
+
+/tests/test_outputs.py:251: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+    def run_api_lifecycle_scenario() -> None:
+        """Exercise HTTP endpoints end-to-end including 409 conflict handling."""
+        status, body = asgi_call(fastapi_app, "GET", "/health")
+        assert status == 200 and body["status"] == "ok"
+    
+        status, body = asgi_call(
+            fastapi_app, "POST", "/orders",
+            payload={
+                "order_id": "ORD-API-001", "merchant_id": "MCH-TEST-A", "currency": "USD",
+                "gross_minor": "50000", "order_type": "MILESTONE_2",
+                "captured_at": "2026-02-01T00:00:00+00:00",
+            },
+        )
+        assert status == 200 and body["tranche_count"] == 2
+        status, escrow = asgi_call(fastapi_app, "GET", "/orders/ORD-API-001/escrow")
+        assert status == 200 and len(escrow["tranches"]) == 2
+        status, rel = asgi_call(
+            fastapi_app, "POST", "/clearing/release-due",
+            payload={"as_of": "2026-02-04T00:00:00+00:00", "currency": "USD"},
+        )
+>       assert status == 200 and rel["released_count"] == 1
+E       AssertionError
+
+/tests/helpers.py:206: AssertionError
+=========================== short test summary info ============================
+FAILED ../tests/test_outputs.py::test_m2_progressive_tiers_straddle_and_bankers_rounding
+FAILED ../tests/test_outputs.py::test_m2_tranche_release_idempotency_and_mtd_progression
+FAILED ../tests/test_outputs.py::test_m2_full_seeded_2200_orders_release_hits_all_tiers_zero_drift
+FAILED ../tests/test_outputs.py::test_m3_chargeback_waterfall_escrow_payable_deficit_and_retry
+FAILED ../tests/test_outputs.py::test_m3_stage_a_takes_latest_release_tranche_first_and_partial_release
+FAILED ../tests/test_outputs.py::test_m4_payout_offset_and_idempotent_bank_reconciliation
+FAILED ../tests/test_outputs.py::test_m4_payout_batch_sweeps_direct_clawback_receivable
+FAILED ../tests/test_outputs.py::test_m4_unmatched_and_amount_mismatch_strict_zero_tolerance
+FAILED ../tests/test_outputs.py::test_api_end_to_end_clearing_lifecycle - Ass...
+9 failed, 2 passed in 5.72s

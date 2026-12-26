@@ -1,0 +1,35 @@
+ Container ch16868-db-1 Running 
+ Container ch16868-db-1 Waiting 
+ Container ch16868-db-1 Healthy 
+ Container ch16868-grader-run-7a67fdac5ece Creating 
+ Container ch16868-grader-run-7a67fdac5ece Created 
+All checks passed!
+patching file environment/app/bank_recon.py
+patching file environment/app/chargeback_engine.py
+patching file environment/app/commission_netter.py
+patching file environment/app/escrow_book.py
+patching file environment/app/payout_batch.py
+Applied solution/reference.patch cleanly to /tmp/oracle_eval
+Reference solution syntax check: OK
+All checks passed!
+mutmut==3.2.3
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-8.3.4, pluggy-1.7.0 -- /usr/local/bin/python3.12
+cachedir: /tmp/pytest_cache
+rootdir: /tests
+plugins: anyio-4.16.0, platformdirs-4.16.0
+collecting ... collected 11 items
+
+../tests/test_outputs.py::test_m1_schedule_exact_decimal_conservation_and_no_floats PASSED [  9%]
+../tests/test_outputs.py::test_m1_seeded_dataset_counts_and_conservation PASSED [ 18%]
+../tests/test_outputs.py::test_m2_progressive_tiers_straddle_and_bankers_rounding PASSED [ 27%]
+../tests/test_outputs.py::test_m2_tranche_release_idempotency_and_mtd_progression PASSED [ 36%]
+../tests/test_outputs.py::test_m2_full_seeded_2200_orders_release_hits_all_tiers_zero_drift PASSED [ 45%]
+../tests/test_outputs.py::test_m3_chargeback_waterfall_escrow_payable_deficit_and_retry PASSED [ 54%]
+../tests/test_outputs.py::test_m3_stage_a_takes_latest_release_tranche_first_and_partial_release PASSED [ 63%]
+../tests/test_outputs.py::test_m4_payout_offset_and_idempotent_bank_reconciliation PASSED [ 72%]
+../tests/test_outputs.py::test_m4_payout_batch_sweeps_direct_clawback_receivable PASSED [ 81%]
+../tests/test_outputs.py::test_m4_unmatched_and_amount_mismatch_strict_zero_tolerance PASSED [ 90%]
+../tests/test_outputs.py::test_api_end_to_end_clearing_lifecycle PASSED  [100%]
+
+============================= 11 passed in 25.21s ==============================

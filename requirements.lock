@@ -1,0 +1,10 @@
+# Exact pinned requirements lock for offline wheelhouse generation in Docker stage 1
+fastapi==0.115.6
+uvicorn==0.32.1
+pydantic==2.10.3
+sqlalchemy==2.0.36
+psycopg==3.2.3
+pyyaml==6.0.2
+pytest==8.3.4
+mutmut==3.2.3
+ruff==0.8.4

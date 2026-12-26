@@ -1,0 +1,604 @@
+diff -ruN a/environment/app/chargeback_engine.py b/environment/app/chargeback_engine.py
+--- a/environment/app/chargeback_engine.py	2026-12-26 22:03:03.541087530 +0800
++++ b/environment/app/chargeback_engine.py	2026-12-26 22:17:20.847873665 +0800
+@@ -1,20 +1,135 @@
+ # SPDX-License-Identifier: MIT
+-"""M3: Dispute chargeback waterfall clawbacks and carry-forward offset (baseline skeleton)."""
++"""M3: Dispute chargeback waterfall clawbacks and carry-forward offset engine."""
+ 
+ from __future__ import annotations
+ 
+ from datetime import datetime
+ from decimal import Decimal
+ 
++from sqlalchemy import text
+ from sqlalchemy.orm import Session
+ 
++from app.clock import parse_utc
++from app.ledger import LedgerLeg, get_account_balance, post_journal
+ from app.models import ChargebackResult
++from app.money import (
++    ZERO,
++    IdempotencyConflictError,
++    ValidationError,
++    to_minor_decimal,
++    validate_currency,
++)
+ 
+-__all__ = [
+-    "ChargebackResult",
+-    "offset_clawback_receivable",
+-    "process_chargeback",
+-]
++__all__ = ["ChargebackResult", "offset_clawback_receivable", "process_chargeback"]
++
++
++def _deduct_from_tranches(
++    session: Session,
++    tranches: list[dict[str, object]],
++    remaining: Decimal,
++    deductions: list[tuple[str, Decimal]],
++) -> tuple[Decimal, Decimal]:
++    recovered = ZERO
++    for tr in tranches:
++        if remaining <= ZERO:
++            break
++        avail = Decimal(tr["available_minor"])
++        if avail <= ZERO:
++            continue
++        take = min(remaining, avail)
++        new_avail = avail - take
++        session.execute(
++            text(
++                "UPDATE escrow_tranches SET available_minor = :avail, "
++                "clawed_back_minor = :clawed, status = :status WHERE tranche_id = :tid"
++            ),
++            {
++                "avail": new_avail,
++                "clawed": Decimal(tr["clawed_back_minor"]) + take,
++                "status": "CLAWED_BACK" if new_avail == ZERO else "HELD",
++                "tid": tr["tranche_id"],
++            },
++        )
++        deductions.append((str(tr["tranche_id"]), take))
++        recovered += take
++        remaining -= take
++    return recovered, remaining
++
++
++def _fetch_existing_chargeback(
++    session: Session, dispute_id: str, order_id: str, principal: Decimal, dispute_fee: Decimal
++) -> ChargebackResult | None:
++    existing = session.execute(
++        text(
++            "SELECT dispute_id, order_id, merchant_id, currency, principal_minor, "
++            "dispute_fee_minor, recovered_order_escrow_minor, recovered_merchant_escrow_minor, "
++            "recovered_payable_minor, deficit_minor, journal_id "
++            "FROM chargebacks WHERE dispute_id = :did FOR UPDATE"
++        ),
++        {"did": dispute_id},
++    ).mappings().one_or_none()
++    if existing is None:
++        return None
++    if (
++        existing["order_id"] != order_id
++        or Decimal(existing["principal_minor"]) != principal
++        or Decimal(existing["dispute_fee_minor"]) != dispute_fee
++    ):
++        raise IdempotencyConflictError(
++            f"Conflicting retry for dispute_id={dispute_id}: stored payload differs"
++        )
++    return ChargebackResult(
++        str(existing["dispute_id"]),
++        str(existing["order_id"]),
++        str(existing["merchant_id"]),
++        str(existing["currency"]).strip(),
++        Decimal(existing["principal_minor"]),
++        Decimal(existing["dispute_fee_minor"]),
++        Decimal(existing["recovered_order_escrow_minor"]),
++        Decimal(existing["recovered_merchant_escrow_minor"]),
++        Decimal(existing["recovered_payable_minor"]),
++        Decimal(existing["deficit_minor"]),
++        int(existing["journal_id"]),
++        True,
++    )
++
++
++def _persist_chargeback(
++    session: Session,
++    res: ChargebackResult,
++    reason_code: str,
++    opened_at: datetime,
++    deductions: list[tuple[str, Decimal]],
++) -> None:
++    session.execute(
++        text(
++            "INSERT INTO chargebacks (dispute_id, order_id, merchant_id, currency, "
++            "principal_minor, dispute_fee_minor, reason_code, opened_at, "
++            "recovered_order_escrow_minor, recovered_merchant_escrow_minor, "
++            "recovered_payable_minor, deficit_minor, journal_id) VALUES ("
++            ":did, :oid, :mid, :ccy, :pmin, :dfee, :reason, :ts, "
++            ":ro, :rm, :rp, :defm, :jid)"
++        ),
++        {
++            "did": res.dispute_id, "oid": res.order_id, "mid": res.merchant_id,
++            "ccy": res.currency, "pmin": res.principal_minor, "dfee": res.dispute_fee_minor,
++            "reason": reason_code, "ts": opened_at, "ro": res.recovered_order_escrow_minor,
++            "rm": res.recovered_merchant_escrow_minor, "rp": res.recovered_payable_minor,
++            "defm": res.deficit_minor, "jid": res.journal_id,
++        },
++    )
++    if deductions:
++        session.execute(
++            text(
++                "INSERT INTO chargeback_tranche_deductions "
++                "(dispute_id, tranche_id, deducted_minor) VALUES (:did, :tid, :amt)"
++            ),
++            [{"did": res.dispute_id, "tid": t, "amt": a} for t, a in deductions],
++        )
++    session.execute(
++        text("UPDATE orders SET status = 'DISPUTED' WHERE order_id = :oid"),
++        {"oid": res.order_id},
++    )
+ 
+ 
+ def process_chargeback(
+@@ -23,12 +138,110 @@
+     dispute_id: str,
+     order_id: str,
+     principal_minor: Decimal | int | str,
+-    dispute_fee_minor: Decimal | int | str = Decimal("0"),
++    dispute_fee_minor: Decimal | int | str = ZERO,
+     reason_code: str = "FRAUD",
+     opened_at: datetime | str,
+ ) -> ChargebackResult:
+     """Process a buyer dispute chargeback with deterministic waterfall recovery and idempotency."""
+-    raise NotImplementedError("M3 chargeback clawback engine is not implemented")
++    principal = to_minor_decimal(principal_minor)
++    dispute_fee = to_minor_decimal(dispute_fee_minor, allow_zero=True)
++    ts = parse_utc(opened_at)
++
++    existing = _fetch_existing_chargeback(session, dispute_id, order_id, principal, dispute_fee)
++    if existing is not None:
++        return existing
++
++    order = session.execute(
++        text(
++            "SELECT order_id, merchant_id, currency, gross_minor FROM orders "
++            "WHERE order_id = :oid FOR UPDATE"
++        ),
++        {"oid": order_id},
++    ).mappings().one_or_none()
++    if order is None:
++        raise ValidationError(f"Order not found for chargeback: {order_id}")
++
++    prior_disputed = Decimal(
++        session.execute(
++            text("SELECT COALESCE(SUM(principal_minor), 0) FROM chargebacks WHERE order_id = :oid"),
++            {"oid": order_id},
++        ).scalar_one()
++    )
++    gross_minor = Decimal(order["gross_minor"])
++    if principal > gross_minor - prior_disputed:
++        raise ValidationError(
++            f"Chargeback principal {principal} exceeds undisputed {gross_minor - prior_disputed}"
++        )
++
++    merchant_id = str(order["merchant_id"])
++    ccy = str(order["currency"]).strip()
++    remaining = principal + dispute_fee
++    deductions: list[tuple[str, Decimal]] = []
++
++    order_tranches = session.execute(
++        text(
++            "SELECT tranche_id, available_minor, clawed_back_minor FROM escrow_tranches "
++            "WHERE order_id = :oid AND status = 'HELD' AND available_minor > 0 "
++            "ORDER BY release_at DESC, tranche_id DESC FOR UPDATE"
++        ),
++        {"oid": order_id},
++    ).mappings().all()
++    rec_order_escrow, remaining = _deduct_from_tranches(
++        session, [dict(r) for r in order_tranches], remaining, deductions
++    )
++
++    rec_merchant_escrow = ZERO
++    if remaining > ZERO:
++        other_tranches = session.execute(
++            text(
++                "SELECT tranche_id, available_minor, clawed_back_minor FROM escrow_tranches "
++                "WHERE merchant_id = :mid AND currency = :ccy AND order_id <> :oid "
++                "AND status = 'HELD' AND available_minor > 0 "
++                "ORDER BY release_at DESC, tranche_id DESC FOR UPDATE"
++            ),
++            {"mid": merchant_id, "ccy": ccy, "oid": order_id},
++        ).mappings().all()
++        rec_merchant_escrow, remaining = _deduct_from_tranches(
++            session, [dict(r) for r in other_tranches], remaining, deductions
++        )
++
++    rec_payable = ZERO
++    if remaining > ZERO:
++        current_payable = get_account_balance(session, "MERCHANT_PAYABLE", ccy, merchant_id)
++        if current_payable > ZERO:
++            rec_payable = min(remaining, current_payable)
++            remaining -= rec_payable
++
++    deficit_minor = remaining
++    escrow_total = rec_order_escrow + rec_merchant_escrow
++    legs: list[LedgerLeg] = []
++    if escrow_total > ZERO:
++        legs.append(LedgerLeg("ESCROW_LIABILITY", ccy, "DR", escrow_total, merchant_id=merchant_id))
++    if rec_payable > ZERO:
++        legs.append(LedgerLeg("MERCHANT_PAYABLE", ccy, "DR", rec_payable, merchant_id=merchant_id))
++    if deficit_minor > ZERO:
++        legs.append(
++            LedgerLeg("CLAWBACK_RECEIVABLE", ccy, "DR", deficit_minor, merchant_id=merchant_id)
++        )
++    legs.append(LedgerLeg("CHARGEBACK_CLEARING", ccy, "CR", principal))
++    if dispute_fee > ZERO:
++        legs.append(LedgerLeg("PLATFORM_FEE_REVENUE", ccy, "CR", dispute_fee))
++
++    journal_id = post_journal(
++        session,
++        idempotency_key=f"CB:{dispute_id}",
++        event_type="CHARGEBACK_CLAWBACK",
++        currency=ccy,
++        reference_id=dispute_id,
++        posted_at=ts,
++        legs=legs,
++    )
++    res = ChargebackResult(
++        dispute_id, order_id, merchant_id, ccy, principal, dispute_fee,
++        rec_order_escrow, rec_merchant_escrow, rec_payable, deficit_minor, journal_id, False,
++    )
++    _persist_chargeback(session, res, reason_code, ts, deductions)
++    return res
+ 
+ 
+ def offset_clawback_receivable(
+@@ -40,4 +253,24 @@
+     trigger_ref: str,
+ ) -> Decimal:
+     """Sweep open CLAWBACK_RECEIVABLE against positive MERCHANT_PAYABLE."""
+-    raise NotImplementedError("M3 clawback receivable carry-forward offset is not implemented")
++    ccy = validate_currency(currency)
++    ts = parse_utc(as_of)
++    receivable = get_account_balance(session, "CLAWBACK_RECEIVABLE", ccy, merchant_id)
++    payable = get_account_balance(session, "MERCHANT_PAYABLE", ccy, merchant_id)
++    if receivable <= ZERO or payable <= ZERO:
++        return ZERO
++
++    sweep = min(receivable, payable)
++    post_journal(
++        session,
++        idempotency_key=f"OFFSET:{trigger_ref}:{merchant_id}:{ccy}",
++        event_type="CLAWBACK_OFFSET",
++        currency=ccy,
++        reference_id=trigger_ref,
++        posted_at=ts,
++        legs=(
++            LedgerLeg("MERCHANT_PAYABLE", ccy, "DR", sweep, merchant_id=merchant_id),
++            LedgerLeg("CLAWBACK_RECEIVABLE", ccy, "CR", sweep, merchant_id=merchant_id),
++        ),
++    )
++    return sweep
+diff -ruN a/environment/app/commission_netter.py b/environment/app/commission_netter.py
+--- a/environment/app/commission_netter.py	2026-12-26 22:03:03.505087210 +0800
++++ b/environment/app/commission_netter.py	2026-12-26 22:17:20.843873637 +0800
+@@ -1,5 +1,5 @@
+ # SPDX-License-Identifier: MIT
+-"""M2: Progressive volume-tier commission netting engine (baseline skeleton)."""
++"""M2: Progressive volume-tier commission netting engine."""
+ 
+ from __future__ import annotations
+ 
+@@ -10,8 +10,17 @@
+ from sqlalchemy import text
+ from sqlalchemy.orm import Session
+ 
++from app.clock import parse_utc
++from app.ledger import LedgerLeg, post_journal
+ from app.models import CommissionTier, ReleaseNettingResult, TierSlice
+-from app.money import validate_currency
++from app.money import (
++    BPS_DENOMINATOR,
++    ZERO,
++    ValidationError,
++    round_half_even_minor,
++    to_minor_decimal,
++    validate_currency,
++)
+ 
+ __all__ = [
+     "CommissionTier",
+@@ -28,12 +37,8 @@
+     ccy = validate_currency(currency)
+     rows = session.execute(
+         text(
+-            """
+-            SELECT tier_code, min_volume_minor, max_volume_minor, rate_bps
+-            FROM commission_tiers
+-            WHERE currency = :ccy
+-            ORDER BY min_volume_minor ASC
+-            """
++            "SELECT tier_code, min_volume_minor, max_volume_minor, rate_bps "
++            "FROM commission_tiers WHERE currency = :ccy ORDER BY min_volume_minor ASC"
+         ),
+         {"ccy": ccy},
+     ).mappings().all()
+@@ -56,7 +61,101 @@
+     tiers: Sequence[CommissionTier],
+ ) -> tuple[Decimal, Decimal, list[TierSlice]]:
+     """Compute progressive marginal commission across tiers in exact Decimal."""
+-    raise NotImplementedError("M2 progressive volume-tier commission netting is not implemented")
++    cursor = to_minor_decimal(mtd_volume_minor, allow_zero=True)
++    remaining = to_minor_decimal(release_minor)
++    if not tiers:
++        raise ValidationError("Commission tier schedule must not be empty")
++
++    slices: list[TierSlice] = []
++    for tier in sorted(tiers, key=lambda t: t.min_volume_minor):
++        if remaining <= ZERO:
++            break
++        if tier.max_volume_minor is not None and cursor >= tier.max_volume_minor:
++            continue
++        bracket_start = max(cursor, tier.min_volume_minor)
++        if tier.max_volume_minor is None:
++            take = remaining
++        else:
++            capacity = tier.max_volume_minor - bracket_start
++            take = min(remaining, capacity)
++        if take <= ZERO:
++            continue
++
++        slice_fee = round_half_even_minor((take * tier.rate_bps) / BPS_DENOMINATOR)
++        slices.append(TierSlice(tier.tier_code, take, tier.rate_bps, slice_fee))
++        cursor += take
++        remaining -= take
++
++    if remaining != ZERO:
++        raise ValidationError(f"Unallocated release volume after tier walk: {remaining}")
++
++    fee_minor = sum((s.fee_minor for s in slices), ZERO)
++    net_minor = release_minor - fee_minor
++    if net_minor < ZERO:
++        raise ValidationError(f"Commission fee {fee_minor} exceeded release {release_minor}")
++    return fee_minor, net_minor, slices
++
++
++def _load_existing_release(session: Session, tranche: dict[str, object]) -> ReleaseNettingResult:
++    tranche_id = str(tranche["tranche_id"])
++    rows = session.execute(
++        text(
++            "SELECT month_key, tier_code, slice_minor, rate_bps, fee_minor, journal_id "
++            "FROM commission_allocations WHERE tranche_id = :tid ORDER BY allocation_id ASC"
++        ),
++        {"tid": tranche_id},
++    ).mappings().all()
++    slices = tuple(
++        TierSlice(
++            str(r["tier_code"]),
++            Decimal(r["slice_minor"]),
++            Decimal(r["rate_bps"]),
++            Decimal(r["fee_minor"]),
++        )
++        for r in rows
++    )
++    released = Decimal(tranche["released_minor"])
++    fee = sum((s.fee_minor for s in slices), ZERO)
++    mkey = str(rows[0]["month_key"]) if rows else tranche["released_at"].strftime("%Y-%m")
++    jid = int(rows[0]["journal_id"]) if rows else None
++    return ReleaseNettingResult(
++        tranche_id, str(tranche["order_id"]), str(tranche["merchant_id"]),
++        str(tranche["currency"]).strip(), mkey, released, fee, released - fee, slices, jid, True,
++    )
++
++
++def _advance_mtd_volume(
++    session: Session, merchant_id: str, currency: str, month_key: str, delta: Decimal
++) -> Decimal:
++    params = {"merchant_id": merchant_id, "currency": currency, "month_key": month_key}
++    session.execute(
++        text(
++            "INSERT INTO merchant_volume_mtd "
++            "(merchant_id, currency, month_key, released_volume_minor) "
++            "VALUES (:merchant_id, :currency, :month_key, 0) "
++            "ON CONFLICT (merchant_id, currency, month_key) DO NOTHING"
++        ),
++        params,
++    )
++    mtd_before = Decimal(
++        session.execute(
++            text(
++                "SELECT released_volume_minor FROM merchant_volume_mtd "
++                "WHERE merchant_id = :merchant_id AND currency = :currency "
++                "AND month_key = :month_key FOR UPDATE"
++            ),
++            params,
++        ).scalar_one()
++    )
++    session.execute(
++        text(
++            "UPDATE merchant_volume_mtd "
++            "SET released_volume_minor = released_volume_minor + :delta "
++            "WHERE merchant_id = :merchant_id AND currency = :currency AND month_key = :month_key"
++        ),
++        {**params, "delta": delta},
++    )
++    return mtd_before
+ 
+ 
+ def net_and_release_tranche(
+@@ -67,4 +166,84 @@
+     tiers: Sequence[CommissionTier] | None = None,
+ ) -> ReleaseNettingResult:
+     """Atomically release a due escrow tranche with progressive commission netting."""
+-    raise NotImplementedError("M2 net_and_release_tranche is not implemented")
++    ts = parse_utc(released_at)
++    tranche = session.execute(
++        text(
++            "SELECT tranche_id, order_id, merchant_id, currency, scheduled_minor, released_minor, "
++            "clawed_back_minor, available_minor, status, released_at "
++            "FROM escrow_tranches WHERE tranche_id = :tid FOR UPDATE"
++        ),
++        {"tid": tranche_id},
++    ).mappings().one_or_none()
++    if tranche is None:
++        raise ValidationError(f"Escrow tranche not found: {tranche_id}")
++
++    if tranche["status"] == "RELEASED":
++        return _load_existing_release(session, dict(tranche))
++
++    ccy = str(tranche["currency"]).strip()
++    merchant_id = str(tranche["merchant_id"])
++    order_id = str(tranche["order_id"])
++    month_key = ts.strftime("%Y-%m")
++    available_minor = Decimal(tranche["available_minor"])
++
++    if tranche["status"] == "CLAWED_BACK" or available_minor == ZERO:
++        if tranche["status"] != "CLAWED_BACK":
++            session.execute(
++                text("UPDATE escrow_tranches SET status = 'CLAWED_BACK' WHERE tranche_id = :id"),
++                {"id": tranche_id},
++            )
++        return ReleaseNettingResult(
++            tranche_id, order_id, merchant_id, ccy, month_key, ZERO, ZERO, ZERO, (), None, False
++        )
++
++    mtd_before = _advance_mtd_volume(session, merchant_id, ccy, month_key, available_minor)
++    active_tiers = tiers if tiers is not None else load_tiers(session, ccy)
++    fee_minor, net_minor, slices = compute_tiered_commission(
++        mtd_before, available_minor, active_tiers
++    )
++    session.execute(
++        text(
++            "UPDATE escrow_tranches SET released_minor = :rel, available_minor = 0, "
++            "status = 'RELEASED', released_at = :ts WHERE tranche_id = :tid"
++        ),
++        {"rel": available_minor, "ts": ts, "tid": tranche_id},
++    )
++
++    legs: list[LedgerLeg] = [
++        LedgerLeg("ESCROW_LIABILITY", ccy, "DR", available_minor, merchant_id=merchant_id)
++    ]
++    if fee_minor > ZERO:
++        legs.append(LedgerLeg("PLATFORM_FEE_REVENUE", ccy, "CR", fee_minor))
++    if net_minor > ZERO:
++        legs.append(LedgerLeg("MERCHANT_PAYABLE", ccy, "CR", net_minor, merchant_id=merchant_id))
++
++    journal_id = post_journal(
++        session,
++        idempotency_key=f"RELEASE:{tranche_id}",
++        event_type="RELEASE_NETTING",
++        currency=ccy,
++        reference_id=tranche_id,
++        posted_at=ts,
++        legs=legs,
++    )
++    session.execute(
++        text(
++            "INSERT INTO commission_allocations "
++            "(tranche_id, merchant_id, currency, month_key, tier_code, slice_minor, "
++            "rate_bps, fee_minor, journal_id) VALUES "
++            "(:tid, :mid, :ccy, :mkey, :code, :smin, :bps, :fee, :jid)"
++        ),
++        [
++            {
++                "tid": tranche_id, "mid": merchant_id, "ccy": ccy, "mkey": month_key,
++                "code": sl.tier_code, "smin": sl.slice_minor, "bps": sl.rate_bps,
++                "fee": sl.fee_minor, "jid": journal_id,
++            }
++            for sl in slices
++        ],
++    )
++    return ReleaseNettingResult(
++        tranche_id, order_id, merchant_id, ccy, month_key,
++        available_minor, fee_minor, net_minor, tuple(slices), journal_id, False,
++    )
+diff -ruN a/environment/app/escrow_book.py b/environment/app/escrow_book.py
+--- a/environment/app/escrow_book.py	2026-12-26 22:03:03.465086855 +0800
++++ b/environment/app/escrow_book.py	2026-12-26 22:17:20.847873665 +0800
+@@ -1,5 +1,5 @@
+ # SPDX-License-Identifier: MIT
+-"""M1: Multi-party escrow schedule construction, capture, and release orchestration."""
++"""M1+M2+M3: Escrow book with tiered netting release and automatic clawback offset sweep."""
+ 
+ from __future__ import annotations
+ 
+@@ -13,10 +13,11 @@
+ from app.escrow_queries import (
+     get_order_escrow_summary,
+     list_due_tranches,
++    refresh_order_release_status,
+     verify_order_escrow_conservation,
+ )
+ from app.ledger import LedgerLeg, post_journal
+-from app.models import OrderCaptureResult, ScheduledTranche
++from app.models import CommissionTier, OrderCaptureResult, ScheduledTranche
+ from app.money import (
+     ZERO,
+     ValidationError,
+@@ -194,17 +195,57 @@
+     )
+ 
+ 
++def _open_clawback_pairs(session: Session) -> set[tuple[str, str]]:
++    rows = session.execute(
++        text(
++            """
++            SELECT merchant_id, currency
++            FROM ledger_entries
++            WHERE account_type = 'CLAWBACK_RECEIVABLE'
++            GROUP BY merchant_id, currency
++            HAVING SUM(CASE WHEN direction = 'DR' THEN amount_minor ELSE -amount_minor END) > 0
++            """
++        )
++    ).mappings().all()
++    return {(str(r["merchant_id"]), str(r["currency"]).strip()) for r in rows}
++
++
+ def release_due_tranches(
+     session: Session,
+     as_of: datetime | str,
+     currency: str | None = None,
+ ) -> list[object]:
+-    """Release all due HELD tranches (M1 baseline: delegates to M2 commission_netter)."""
+-    from app.commission_netter import net_and_release_tranche
++    """Release all due HELD tranches via M2 netting and sweep open M3 clawbacks."""
++    from app.chargeback_engine import offset_clawback_receivable
++    from app.commission_netter import load_tiers, net_and_release_tranche
+ 
+     cutoff = parse_utc(as_of)
+     due = list_due_tranches(session, cutoff, currency=currency)
+-    return [
+-        net_and_release_tranche(session, str(row["tranche_id"]), released_at=cutoff)
+-        for row in due
+-    ]
++    tiers_cache: dict[str, list[CommissionTier]] = {}
++    clawback_pairs = _open_clawback_pairs(session)
++    touched_orders: set[str] = set()
++    results: list[object] = []
++
++    for row in due:
++        ccy = str(row["currency"]).strip()
++        if ccy not in tiers_cache:
++            tiers_cache[ccy] = load_tiers(session, ccy)
++        result = net_and_release_tranche(
++            session,
++            str(row["tranche_id"]),
++            released_at=cutoff,
++            tiers=tiers_cache[ccy],
++        )
++        if result.released_minor > ZERO and (result.merchant_id, result.currency) in clawback_pairs:
++            offset_clawback_receivable(
++                session,
++                merchant_id=result.merchant_id,
++                currency=result.currency,
++                as_of=cutoff,
++                trigger_ref=f"TRANCHE:{result.tranche_id}",
++            )
++        touched_orders.add(str(row["order_id"]))
++        results.append(result)
++
++    refresh_order_release_status(session, touched_orders)
++    return results

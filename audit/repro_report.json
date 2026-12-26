@@ -1,0 +1,15 @@
+{
+  "compare_hash": "5bffa58c6eaf409eae27bde4c46ae529b68af26aa0f5264a7df9dbdea2a215ea",
+  "currencies": [
+    "USD",
+    "EUR",
+    "GBP"
+  ],
+  "merchants": 45,
+  "orders": 2200,
+  "run1_sha256": "5bffa58c6eaf409eae27bde4c46ae529b68af26aa0f5264a7df9dbdea2a215ea",
+  "run2_sha256": "5bffa58c6eaf409eae27bde4c46ae529b68af26aa0f5264a7df9dbdea2a215ea",
+  "seed": 20265168,
+  "status": "PASS",
+  "tranches": 3965
+}

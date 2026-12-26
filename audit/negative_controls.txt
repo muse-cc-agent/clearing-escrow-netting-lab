@@ -1,0 +1,95 @@
+ Container ch16868-db-1 Running 
+ Container ch16868-db-1 Waiting 
+ Container ch16868-db-1 Healthy 
+ Container ch16868-grader-run-6c82b82256ba Creating 
+ Container ch16868-grader-run-6c82b82256ba Created 
+=== NEGATIVE CONTROLS AUDIT (all 3 MUST FAIL pytest) ===
+
+--- NC1_float_drift_in_escrow_allocation ---
+Expected: FAIL (non-zero) | Actual exit_code=1 | Caught=True
+.F                                                                       [100%]
+=================================== FAILURES ===================================
+____________ test_anti_cheat_no_float_or_wall_clock_in_clearing_app ____________
+/tests/test_anti_cheat.py:88: in test_anti_cheat_no_float_or_wall_clock_in_clearing_app
+    pytest.fail(
+E   Failed: Prohibited float literal 100.0 in money.py:94
+=========================== short test summary info ============================
+FAILED ../tests/test_anti_cheat.py::test_anti_cheat_no_float_or_wall_clock_in_clearing_app
+1 failed, 1 passed, 14 deselected in 0.90s
+
+--- NC2_double_clawback_on_retry ---
+Expected: FAIL (non-zero) | Actual exit_code=1 | Caught=True
+F                                                                        [100%]
+=================================== FAILURES ===================================
+________ test_m3_chargeback_waterfall_escrow_payable_deficit_and_retry _________
+/tests/test_outputs.py:157: in test_m3_chargeback_waterfall_escrow_payable_deficit_and_retry
+    run_m3_waterfall_scenario(clean_db)
+/tests/helpers.py:55: in run_m3_waterfall_scenario
+    retry = process_chargeback(
+/tmp/ch16868_nc_8ng8422y/run_NC2_double_clawback_on_retry/app/chargeback_engine.py:172: in process_chargeback
+    raise ValidationError(
+E   app.money.ValidationError: Chargeback principal 100000 exceeds undisputed 0
+=========================== short test summary info ============================
+FAILED ../tests/test_outputs.py::test_m3_chargeback_waterfall_escrow_payable_deficit_and_retry
+1 failed, 10 deselected in 1.06s
+
+--- NC3_duplicate_bank_import_replay ---
+Expected: FAIL (non-zero) | Actual exit_code=1 | Caught=True
+F                                                                        [100%]
+=================================== FAILURES ===================================
+___________ test_m4_payout_offset_and_idempotent_bank_reconciliation ___________
+/usr/local/lib/python3.12/site-packages/sqlalchemy/engine/base.py:1967: in _exec_single_context
+    self.dialect.do_execute(
+/usr/local/lib/python3.12/site-packages/sqlalchemy/engine/default.py:941: in do_execute
+    cursor.execute(statement, parameters)
+/usr/local/lib/python3.12/site-packages/psycopg/cursor.py:97: in execute
+    raise ex.with_traceback(None)
+E   psycopg.errors.UniqueViolation: duplicate key value violates unique constraint "bank_recon_files_pkey"
+E   DETAIL:  Key (file_id)=(BANK-20260210-01) already exists.
+
+The above exception was the direct cause of the following exception:
+/tests/test_outputs.py:193: in test_m4_payout_offset_and_idempotent_bank_reconciliation
+    run_m4_recon_scenario(clean_db)
+/tests/helpers.py:143: in run_m4_recon_scenario
+    replay = reconcile_bank_file(
+/tmp/ch16868_nc_8ng8422y/run_NC3_duplicate_bank_import_replay/app/bank_recon.py:241: in reconcile_bank_file
+    session.execute(
+/usr/local/lib/python3.12/site-packages/sqlalchemy/orm/session.py:2362: in execute
+    return self._execute_internal(
+/usr/local/lib/python3.12/site-packages/sqlalchemy/orm/session.py:2256: in _execute_internal
+    result = conn.execute(
+/usr/local/lib/python3.12/site-packages/sqlalchemy/engine/base.py:1418: in execute
+    return meth(
+/usr/local/lib/python3.12/site-packages/sqlalchemy/sql/elements.py:515: in _execute_on_connection
+    return connection._execute_clauseelement(
+/usr/local/lib/python3.12/site-packages/sqlalchemy/engine/base.py:1640: in _execute_clauseelement
+    ret = self._execute_context(
+/usr/local/lib/python3.12/site-packages/sqlalchemy/engine/base.py:1846: in _execute_context
+    return self._exec_single_context(
+/usr/local/lib/python3.12/site-packages/sqlalchemy/engine/base.py:1986: in _exec_single_context
+    self._handle_dbapi_exception(
+/usr/local/lib/python3.12/site-packages/sqlalchemy/engine/base.py:2355: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+/usr/local/lib/python3.12/site-packages/sqlalchemy/engine/base.py:1967: in _exec_single_context
+    self.dialect.do_execute(
+/usr/local/lib/python3.12/site-packages/sqlalchemy/engine/default.py:941: in do_execute
+    cursor.execute(statement, parameters)
+/usr/local/lib/python3.12/site-packages/psycopg/cursor.py:97: in execute
+    raise ex.with_traceback(None)
+E   sqlalchemy.exc.IntegrityError: (psycopg.errors.UniqueViolation) duplicate key value violates unique constraint "bank_recon_files_pkey"
+E   DETAIL:  Key (file_id)=(BANK-20260210-01) already exists.
+E   [SQL: 
+E               INSERT INTO bank_recon_files (
+E                   file_id, content_sha256, line_count,
+E                   matched_count, duplicate_count, exception_count, imported_at
+E               ) VALUES (
+E                   %(file_id)s, %(content_sha256)s, %(line_count)s, 0, 0, 0, %(imported_at)s
+E               )
+E               ]
+E   [parameters: {'file_id': 'BANK-20260210-01', 'content_sha256': 'd0fc4a3bb5105d6f43ddca3117e126f6d0258cf31d063e57b23fb20fdd895f71', 'line_count': 5, 'imported_at': datetime.datetime(2026, 2, 11, 0, 0, tzinfo=datetime.timezone.utc)}]
+E   (Background on this error at: https://sqlalche.me/e/20/gkpj)
+=========================== short test summary info ============================
+FAILED ../tests/test_outputs.py::test_m4_payout_offset_and_idempotent_bank_reconciliation
+1 failed, 10 deselected in 1.40s
+
+NEGATIVE CONTROLS SUMMARY: PASS (3/3 caught)

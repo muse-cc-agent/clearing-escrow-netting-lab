@@ -1,0 +1,22 @@
+[project]
+name = "clearing-escrow-netting-lab"
+version = "1.0.0"
+description = "Harbor Ultra Long Horizon marketplace clearing and settlement evolution benchmark"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W", "B", "UP"]
+ignore = ["B008"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["app", "fixtures", "conftest", "helpers", "mutant_catalog"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+cache_dir = "/tmp/pytest_cache"
+addopts = "-q --tb=short -o cache_dir=/tmp/pytest_cache"

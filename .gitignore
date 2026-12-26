@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mutmut-cache
+.venv/
+venv/
+vendor/wheels/
+*.whl
+.DS_Store

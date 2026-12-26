@@ -1,0 +1,51 @@
+{
+  "schema_version": "1.0",
+  "task_id": "clearing_escrow_netting_lab",
+  "description": "Cross-module marketplace clearing evolution DAG across escrow schedules (M1), progressive volume-tier commission netting (M2), chargeback waterfall clawbacks (M3), and idempotent bank-file reconciliation (M4).",
+  "milestones": [
+    {
+      "id": "m1",
+      "title": "Escrow Baseline, Schema & Deterministic Seeding",
+      "depends_on": [],
+      "checkpoint_dir": "checkpoints/m1",
+      "checkpoint_script": "verify.sh",
+      "invariants": [
+        "Escrow release schedules sum to exact gross order minor units in Decimal with zero float paths",
+        "Seed=20265168 produces 2,200 orders across 45 merchants and 3 currencies with 0 trial-balance drift"
+      ]
+    },
+    {
+      "id": "m2",
+      "title": "Progressive Volume-Tier Commission Netting",
+      "depends_on": ["m1"],
+      "checkpoint_dir": "checkpoints/m2",
+      "checkpoint_script": "verify.sh",
+      "invariants": [
+        "Progressive marginal volume tiers split straddling releases with ROUND_HALF_EVEN per slice",
+        "fee_minor + net_minor == released_minor with 0 trial-balance drift and idempotent tranche release"
+      ]
+    },
+    {
+      "id": "m3",
+      "title": "Dispute Chargeback Waterfall Clawbacks & Carry-Forward Offset",
+      "depends_on": ["m1", "m2"],
+      "checkpoint_dir": "checkpoints/m3",
+      "checkpoint_script": "verify.sh",
+      "invariants": [
+        "Waterfall recovers from order escrow (DESC), merchant escrow (DESC), merchant payable, then CLAWBACK_RECEIVABLE",
+        "Duplicate dispute_id retries produce zero double-debits; future releases automatically sweep open clawbacks"
+      ]
+    },
+    {
+      "id": "m4",
+      "title": "Payout Batching & Idempotent 1-to-1 Bank Reconciliation",
+      "depends_on": ["m2", "m3"],
+      "checkpoint_dir": "checkpoints/m4",
+      "checkpoint_script": "verify.sh",
+      "invariants": [
+        "Payout batches offset open clawbacks before disbursing positive MERCHANT_PAYABLE",
+        "Replayed settlement files and overlapping bank lines match 1-to-1 with unchanged balances and 0 drift"
+      ]
+    }
+  ]
+}

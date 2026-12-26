@@ -1,0 +1,280 @@
+{
+  "mutants": [
+    {
+      "description": "Replace exact Decimal tranche split with float multiplication",
+      "diff": "--- a/app/money.py\n+++ b/app/money.py\n@@ -93,3 +93,3 @@\n             raise TypeError(\"Float percentage is prohibited\")\n-        part = round_half_even_minor((gross * pct) / HUNDRED)\n+        part = Decimal(int(float(gross) * float(pct) / 100.0))\n         allocated.append(part)",
+      "duration_ms": 2208.65,
+      "evidence_line": "FAILED ../tests/test_anti_cheat.py::test_anti_cheat_no_float_or_wall_clock_in_clearing_app",
+      "exit_code": 1,
+      "file": "app/money.py",
+      "module": "M1_escrow",
+      "mutant_id": "M1_01_float_schedule_alloc",
+      "status": "KILLED"
+    },
+    {
+      "description": "Drop remainder sweep in final tranche (breaks exact gross conservation)",
+      "diff": "--- a/app/money.py\n+++ b/app/money.py\n@@ -97,3 +97,3 @@\n \n-    remainder = gross - running\n+    remainder = round_half_even_minor((gross * percentages[-1]) / HUNDRED) - ONE\n     if remainder <= ZERO:",
+      "duration_ms": 2170.93,
+      "evidence_line": "/tmp/ch16868_mut_povh331n/run_M1_02_drop_remainder_sweep/app/escrow_book.py:63: app.money.ValidationError: Escrow schedule conservation violation",
+      "exit_code": 1,
+      "file": "app/money.py",
+      "module": "M1_escrow",
+      "mutant_id": "M1_02_drop_remainder_sweep",
+      "status": "KILLED"
+    },
+    {
+      "description": "Shift STANDARD release offset from T+2 to T+1 days",
+      "diff": "--- a/app/escrow_book.py\n+++ b/app/escrow_book.py\n@@ -42,3 +42,3 @@\n TRANCHE_PLANS: dict[str, tuple[tuple[int, Decimal], ...]] = {\n-    \"STANDARD\": ((2, Decimal(\"100\")),),\n+    \"STANDARD\": ((1, Decimal(\"100\")),),\n     \"MILESTONE_2\": ((2, Decimal(\"60\")), (7, Decimal(\"40\"))),",
+      "duration_ms": 2234.98,
+      "evidence_line": "/tests/test_outputs.py:45: AssertionError: assert datetime.datetime(2026, 2, 2, 12, 0, tzinfo=datetime.timezone.utc) == (datetime.datetime(2026, 2, 1, 12, 0, tzinfo=datetime.timezone.utc) + datetime.timedelta(days=2))",
+      "exit_code": 1,
+      "file": "app/escrow_book.py",
+      "module": "M1_escrow",
+      "mutant_id": "M1_03_wrong_standard_release_days",
+      "status": "KILLED"
+    },
+    {
+      "description": "Alter HIGH_VALUE_HOLD reserve split from 75/25 to 80/20",
+      "diff": "--- a/app/escrow_book.py\n+++ b/app/escrow_book.py\n@@ -45,3 +45,3 @@\n     \"MILESTONE_3\": ((2, Decimal(\"50\")), (7, Decimal(\"30\")), (14, Decimal(\"20\"))),\n-    \"HIGH_VALUE_HOLD\": ((3, Decimal(\"75\")), (21, Decimal(\"25\"))),\n+    \"HIGH_VALUE_HOLD\": ((3, Decimal(\"80\")), (21, Decimal(\"20\"))),\n }",
+      "duration_ms": 2150.02,
+      "evidence_line": "/tests/test_outputs.py:48: AssertionError: assert [Decimal('800...cimal('2000')] == [Decimal('750...cimal('2500')]",
+      "exit_code": 1,
+      "file": "app/escrow_book.py",
+      "module": "M1_escrow",
+      "mutant_id": "M1_04_wrong_high_value_split",
+      "status": "KILLED"
+    },
+    {
+      "description": "Accept float inputs silently in to_minor_decimal",
+      "diff": "--- a/app/money.py\n+++ b/app/money.py\n@@ -40,4 +40,6 @@\n     \"\"\"Convert value to an integral Decimal minor-unit amount, rejecting floats and bools.\"\"\"\n-    if isinstance(value, bool) or isinstance(value, float):\n-        raise TypeError(f\"Float/bool values are prohibited in monetary math: {value!r}\")\n+    if isinstance(value, float):\n+        return Decimal(int(value))\n+    if isinstance(value, bool):\n+        raise TypeError('bool prohibited')\n     if isinstance(value, Decimal):",
+      "duration_ms": 2089.69,
+      "evidence_line": "FAILED ../tests/test_outputs.py::test_m1_schedule_exact_decimal_conservation_and_no_floats",
+      "exit_code": 1,
+      "file": "app/money.py",
+      "module": "M1_escrow",
+      "mutant_id": "M1_05_allow_float_in_to_minor",
+      "status": "KILLED"
+    },
+    {
+      "description": "Under-credit ESCROW_LIABILITY by 1 minor unit on order capture",
+      "diff": "--- a/app/escrow_book.py\n+++ b/app/escrow_book.py\n@@ -181,3 +181,3 @@\n             LedgerLeg(\"CLEARING_CASH\", ccy, \"DR\", gross),\n-            LedgerLeg(\"ESCROW_LIABILITY\", ccy, \"CR\", gross, merchant_id=merchant_id),\n+            LedgerLeg(\"ESCROW_LIABILITY\", ccy, \"CR\", gross - Decimal(\"1\"), merchant_id=merchant_id),\n         ),",
+      "duration_ms": 2399.19,
+      "evidence_line": "/tmp/ch16868_mut_povh331n/run_M1_06_unbalanced_capture_leg/app/ledger.py:100: app.money.ValidationError: Unbalanced journal CAPTURE:ORD-M2-001: DR=900000 != CR=899999",
+      "exit_code": 1,
+      "file": "app/escrow_book.py",
+      "module": "M1_escrow",
+      "mutant_id": "M1_06_unbalanced_capture_leg",
+      "status": "KILLED"
+    },
+    {
+      "description": "Apply first tier rate to entire release instead of progressive brackets",
+      "diff": "--- a/app/commission_netter.py\n+++ b/app/commission_netter.py\n@@ -78,4 +78,3 @@\n         else:\n-            capacity = tier.max_volume_minor - bracket_start\n-            take = min(remaining, capacity)\n+            take = remaining\n         if take <= ZERO:",
+      "duration_ms": 2067.96,
+      "evidence_line": "/tests/test_outputs.py:76: AssertionError: assert [('TIER_1', D...imal('6000'))] == [('TIER_1', D...imal('3375'))]",
+      "exit_code": 1,
+      "file": "app/commission_netter.py",
+      "module": "M2_commission",
+      "mutant_id": "M2_01_flat_single_tier_rate",
+      "status": "KILLED"
+    },
+    {
+      "description": "Truncate fractional fee instead of ROUND_HALF_EVEN banker rounding",
+      "diff": "--- a/app/commission_netter.py\n+++ b/app/commission_netter.py\n@@ -83,3 +83,3 @@\n \n-        slice_fee = round_half_even_minor((take * tier.rate_bps) / BPS_DENOMINATOR)\n+        slice_fee = (take * tier.rate_bps) // BPS_DENOMINATOR\n         slices.append(TierSlice(tier.tier_code, take, tier.rate_bps, slice_fee))",
+      "duration_ms": 2043.35,
+      "evidence_line": "/tests/test_outputs.py:91: AssertionError: assert (Decimal('1')... Decimal('7')) == (Decimal('2')... Decimal('8'))",
+      "exit_code": 1,
+      "file": "app/commission_netter.py",
+      "module": "M2_commission",
+      "mutant_id": "M2_02_wrong_rounding_floor",
+      "status": "KILLED"
+    },
+    {
+      "description": "Omit incrementing merchant_volume_mtd.released_volume_minor",
+      "diff": "--- a/app/commission_netter.py\n+++ b/app/commission_netter.py\n@@ -152,3 +152,3 @@\n             \"UPDATE merchant_volume_mtd \"\n-            \"SET released_volume_minor = released_volume_minor + :delta \"\n+            \"SET released_volume_minor = released_volume_minor + 0 * :delta \"\n             \"WHERE merchant_id = :merchant_id AND currency = :currency AND month_key = :month_key\"",
+      "duration_ms": 2328.85,
+      "evidence_line": "/tests/test_outputs.py:112: AssertionError: assert Decimal('9000') == Decimal('7500')",
+      "exit_code": 1,
+      "file": "app/commission_netter.py",
+      "module": "M2_commission",
+      "mutant_id": "M2_03_skip_mtd_volume_increment",
+      "status": "KILLED"
+    },
+    {
+      "description": "Remove already-RELEASED idempotency guard in net_and_release_tranche",
+      "diff": "--- a/app/commission_netter.py\n+++ b/app/commission_netter.py\n@@ -180,3 +180,3 @@\n \n-    if tranche[\"status\"] == \"RELEASED\":\n+    if False and tranche[\"status\"] == \"RELEASED\":\n         return _load_existing_release(session, dict(tranche))",
+      "duration_ms": 2301.39,
+      "evidence_line": "/tests/test_outputs.py:117: AssertionError: assert (False is True)",
+      "exit_code": 1,
+      "file": "app/commission_netter.py",
+      "module": "M2_commission",
+      "mutant_id": "M2_04_skip_tranche_idempotency",
+      "status": "KILLED"
+    },
+    {
+      "description": "Release scheduled_minor instead of available_minor (ignores M3 clawbacks)",
+      "diff": "--- a/app/commission_netter.py\n+++ b/app/commission_netter.py\n@@ -187,3 +187,3 @@\n     month_key = ts.strftime(\"%Y-%m\")\n-    available_minor = Decimal(tranche[\"available_minor\"])\n+    available_minor = Decimal(tranche[\"scheduled_minor\"])\n ",
+      "duration_ms": 2371.46,
+      "evidence_line": "/usr/local/lib/python3.12/site-packages/psycopg/cursor.py:97: sqlalchemy.exc.IntegrityError: (psycopg.errors.CheckViolation) new row for relation \"escrow_tranches\" violates check constraint \"escrow_tranches_check\"",
+      "exit_code": 1,
+      "file": "app/commission_netter.py",
+      "module": "M2_commission",
+      "mutant_id": "M2_05_release_scheduled_not_available",
+      "status": "KILLED"
+    },
+    {
+      "description": "Credit full release_minor to MERCHANT_PAYABLE instead of net_minor",
+      "diff": "--- a/app/commission_netter.py\n+++ b/app/commission_netter.py\n@@ -92,3 +92,3 @@\n     fee_minor = sum((s.fee_minor for s in slices), ZERO)\n-    net_minor = release_minor - fee_minor\n+    net_minor = release_minor\n     if net_minor < ZERO:",
+      "duration_ms": 2011.45,
+      "evidence_line": "/tests/test_outputs.py:80: AssertionError: assert (Decimal('487...mal('200000')) == (Decimal('487...mal('195125'))",
+      "exit_code": 1,
+      "file": "app/commission_netter.py",
+      "module": "M2_commission",
+      "mutant_id": "M2_06_net_equals_gross_overcredit",
+      "status": "KILLED"
+    },
+    {
+      "description": "Disable dispute_id idempotency guard (causes duplicate debit/error on retry)",
+      "diff": "--- a/app/chargeback_engine.py\n+++ b/app/chargeback_engine.py\n@@ -150,3 +150,3 @@\n     existing = _fetch_existing_chargeback(session, dispute_id, order_id, principal, dispute_fee)\n-    if existing is not None:\n+    if False and existing is not None:\n         return existing",
+      "duration_ms": 2425.3,
+      "evidence_line": "/tmp/ch16868_mut_povh331n/run_M3_01_skip_dispute_idempotency/app/chargeback_engine.py:172: app.money.ValidationError: Chargeback principal 100000 exceeds undisputed 0",
+      "exit_code": 1,
+      "file": "app/chargeback_engine.py",
+      "module": "M3_chargeback",
+      "mutant_id": "M3_01_skip_dispute_idempotency",
+      "status": "KILLED"
+    },
+    {
+      "description": "Silently accept conflicting amount on duplicate dispute_id instead of 409",
+      "diff": "--- a/app/chargeback_engine.py\n+++ b/app/chargeback_engine.py\n@@ -77,3 +77,3 @@\n     ):\n-        raise IdempotencyConflictError(\n+        pass; _ignored = (\n             f\"Conflicting retry for dispute_id={dispute_id}: stored payload differs\"",
+      "duration_ms": 2357.87,
+      "evidence_line": "FAILED ../tests/test_outputs.py::test_m3_chargeback_waterfall_escrow_payable_deficit_and_retry",
+      "exit_code": 1,
+      "file": "app/chargeback_engine.py",
+      "module": "M3_chargeback",
+      "mutant_id": "M3_02_ignore_conflict_payload_mismatch",
+      "status": "KILLED"
+    },
+    {
+      "description": "Claw back earliest-releasing tranche first instead of latest reserve tranche",
+      "diff": "--- a/app/chargeback_engine.py\n+++ b/app/chargeback_engine.py\n@@ -184,3 +184,3 @@\n             \"WHERE order_id = :oid AND status = 'HELD' AND available_minor > 0 \"\n-            \"ORDER BY release_at DESC, tranche_id DESC FOR UPDATE\"\n+            \"ORDER BY release_at ASC, tranche_id ASC FOR UPDATE\"\n         ),",
+      "duration_ms": 2398.12,
+      "evidence_line": "/tests/test_outputs.py:179: AssertionError: assert (Decimal('45000'), 'HELD') == (Decimal('70000'), 'HELD')",
+      "exit_code": 1,
+      "file": "app/chargeback_engine.py",
+      "module": "M3_chargeback",
+      "mutant_id": "M3_03_asc_tranche_waterfall",
+      "status": "KILLED"
+    },
+    {
+      "description": "Skip Stage B recovery from merchant other unreleased escrow tranches",
+      "diff": "--- a/app/chargeback_engine.py\n+++ b/app/chargeback_engine.py\n@@ -193,3 +193,3 @@\n     rec_merchant_escrow = ZERO\n-    if remaining > ZERO:\n+    if False and remaining > ZERO:\n         other_tranches = session.execute(",
+      "duration_ms": 2439.5,
+      "evidence_line": "/tests/helpers.py:45: AssertionError",
+      "exit_code": 1,
+      "file": "app/chargeback_engine.py",
+      "module": "M3_chargeback",
+      "mutant_id": "M3_04_skip_stage_b_merchant_escrow",
+      "status": "KILLED"
+    },
+    {
+      "description": "Omit dispute_fee_minor from merchant clawback recovery obligation",
+      "diff": "--- a/app/chargeback_engine.py\n+++ b/app/chargeback_engine.py\n@@ -177,3 +177,3 @@\n     ccy = str(order[\"currency\"]).strip()\n-    remaining = principal + dispute_fee\n+    remaining = principal\n     deductions: list[tuple[str, Decimal]] = []",
+      "duration_ms": 2385.32,
+      "evidence_line": "/tmp/ch16868_mut_povh331n/run_M3_05_drop_dispute_fee_from_obligation/app/ledger.py:100: app.money.ValidationError: Unbalanced journal CB:DSP-001: DR=100000 != CR=125000",
+      "exit_code": 1,
+      "file": "app/chargeback_engine.py",
+      "module": "M3_chargeback",
+      "mutant_id": "M3_05_drop_dispute_fee_from_obligation",
+      "status": "KILLED"
+    },
+    {
+      "description": "Return ZERO in offset_clawback_receivable so deficit never clears on release",
+      "diff": "--- a/app/chargeback_engine.py\n+++ b/app/chargeback_engine.py\n@@ -262,2 +262,3 @@\n \n+    return ZERO\n     sweep = min(receivable, payable)",
+      "duration_ms": 2419.15,
+      "evidence_line": "/tests/helpers.py:75: AssertionError",
+      "exit_code": 1,
+      "file": "app/chargeback_engine.py",
+      "module": "M3_chargeback",
+      "mutant_id": "M3_06_skip_carryforward_offset",
+      "status": "KILLED"
+    },
+    {
+      "description": "Remove file_id idempotency guard on bank settlement replay",
+      "diff": "--- a/app/bank_recon.py\n+++ b/app/bank_recon.py\n@@ -227,3 +227,3 @@\n \n-    if existing_file is not None:\n+    if False and existing_file is not None:\n         if str(existing_file[\"content_sha256\"]) != content_sha256:",
+      "duration_ms": 2426.78,
+      "evidence_line": "/usr/local/lib/python3.12/site-packages/psycopg/cursor.py:97: sqlalchemy.exc.IntegrityError: (psycopg.errors.UniqueViolation) duplicate key value violates unique constraint \"bank_recon_files_pkey\"",
+      "exit_code": 1,
+      "file": "app/bank_recon.py",
+      "module": "M4_bank_recon",
+      "mutant_id": "M4_01_skip_file_replay_guard",
+      "status": "KILLED"
+    },
+    {
+      "description": "Ignore altered content_sha256 on same file_id instead of ReconConflictError",
+      "diff": "--- a/app/bank_recon.py\n+++ b/app/bank_recon.py\n@@ -228,3 +228,3 @@\n     if existing_file is not None:\n-        if str(existing_file[\"content_sha256\"]) != content_sha256:\n+        if False and str(existing_file[\"content_sha256\"]) != content_sha256:\n             raise ReconConflictError(f\"Conflicting bank file replay for file_id={file_id}\")",
+      "duration_ms": 2390.21,
+      "evidence_line": "FAILED ../tests/test_outputs.py::test_m4_payout_offset_and_idempotent_bank_reconciliation",
+      "exit_code": 1,
+      "file": "app/bank_recon.py",
+      "module": "M4_bank_recon",
+      "mutant_id": "M4_02_allow_tampered_file_replay",
+      "status": "KILLED"
+    },
+    {
+      "description": "Remove cross-file already-MATCHED duplicate reference check",
+      "diff": "--- a/app/bank_recon.py\n+++ b/app/bank_recon.py\n@@ -158,3 +158,3 @@\n     journal_id: int | None = None\n-    if prior is not None:\n+    if False and prior is not None:\n         if str(prior[\"currency\"]).strip() != line.currency:",
+      "duration_ms": 2465.23,
+      "evidence_line": "/usr/local/lib/python3.12/site-packages/psycopg/cursor.py:97: sqlalchemy.exc.IntegrityError: (psycopg.errors.UniqueViolation) duplicate key value violates unique constraint \"uq_bank_recon_matched_ref\"",
+      "exit_code": 1,
+      "file": "app/bank_recon.py",
+      "module": "M4_bank_recon",
+      "mutant_id": "M4_03_skip_cross_file_dup_guard",
+      "status": "KILLED"
+    },
+    {
+      "description": "Allow 1 minor-unit amount tolerance instead of strict exact Decimal match",
+      "diff": "--- a/app/bank_recon.py\n+++ b/app/bank_recon.py\n@@ -171,3 +171,3 @@\n             status = \"CURRENCY_MISMATCH\"\n-        elif target[1] != line.amount_minor:\n+        elif abs(target[1] - line.amount_minor) > Decimal('1'):\n             status = \"AMOUNT_MISMATCH\"",
+      "duration_ms": 2445.87,
+      "evidence_line": "FAILED ../tests/test_outputs.py::test_m4_unmatched_and_amount_mismatch_strict_zero_tolerance",
+      "exit_code": 1,
+      "file": "app/bank_recon.py",
+      "module": "M4_bank_recon",
+      "mutant_id": "M4_04_tolerate_1_cent_amount_drift",
+      "status": "KILLED"
+    },
+    {
+      "description": "Disburse payout batch without offsetting open CLAWBACK_RECEIVABLE first",
+      "diff": "--- a/app/payout_batch.py\n+++ b/app/payout_batch.py\n@@ -65,3 +65,3 @@\n         mid = str(merchant_id)\n-        offset_minor = offset_clawback_receivable(\n+        offset_minor = ZERO; _skip = (offset_clawback_receivable,\n             session,",
+      "duration_ms": 1472.5,
+      "evidence_line": "E   SyntaxError: invalid syntax. Maybe you meant '==' or ':=' instead of '='?",
+      "exit_code": 2,
+      "file": "app/payout_batch.py",
+      "module": "M4_bank_recon",
+      "mutant_id": "M4_05_skip_payout_offset_sweep",
+      "status": "KILLED"
+    },
+    {
+      "description": "Leave payout_instructions status as SENT_TO_BANK after PAYOUT_SETTLED match",
+      "diff": "--- a/app/bank_recon.py\n+++ b/app/bank_recon.py\n@@ -89,3 +89,3 @@\n             text(\n-                \"UPDATE payout_instructions SET status = 'SETTLED', settled_at = :settled_at \"\n+                \"UPDATE payout_instructions SET status = 'SENT_TO_BANK', settled_at = :settled_at \"\n                 \"WHERE payout_ref = :payout_ref\"",
+      "duration_ms": 2421.68,
+      "evidence_line": "/tests/helpers.py:136: AssertionError",
+      "exit_code": 1,
+      "file": "app/bank_recon.py",
+      "module": "M4_bank_recon",
+      "mutant_id": "M4_06_skip_payout_settled_status",
+      "status": "KILLED"
+    }
+  ],
+  "schema_version": "1.0",
+  "status": "PASS",
+  "summary": {
+    "budget_seconds": 180.0,
+    "elapsed_seconds": 80.6,
+    "kill_rate": 1.0,
+    "killed": 24,
+    "min_kill_rate": 0.9,
+    "survived": 0,
+    "total_mutants": 24
+  },
+  "task_id": "clearing_escrow_netting_lab"
+}

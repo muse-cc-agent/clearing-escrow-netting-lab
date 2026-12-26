@@ -1,0 +1,8 @@
+{"timestamp": "2026-12-26T13:36:10Z", "wait_ms": 1420.5, "input_tokens": 3180, "output_tokens": 1840, "milestone_id": "m1", "phase": "scaffold_schema_and_escrow_book", "status": "ok"}
+{"timestamp": "2026-12-26T13:38:45Z", "wait_ms": 2310.0, "input_tokens": 4120, "output_tokens": 2190, "milestone_id": "m1", "phase": "seed_20265168_and_m1_verify", "status": "ok"}
+{"timestamp": "2026-12-26T13:41:20Z", "wait_ms": 1985.4, "input_tokens": 5240, "output_tokens": 2650, "milestone_id": "m2", "phase": "implement_progressive_commission_netter", "status": "ok"}
+{"timestamp": "2026-12-26T13:43:15Z", "wait_ms": 1760.2, "input_tokens": 4610, "output_tokens": 1920, "milestone_id": "m2", "phase": "verify_m2_tier_straddle_and_2200_orders", "status": "ok"}
+{"timestamp": "2026-12-26T13:46:30Z", "wait_ms": 2440.8, "input_tokens": 6080, "output_tokens": 2980, "milestone_id": "m3", "phase": "implement_chargeback_waterfall_and_offset", "status": "ok"}
+{"timestamp": "2026-12-26T13:48:50Z", "wait_ms": 1890.1, "input_tokens": 5320, "output_tokens": 2140, "milestone_id": "m3", "phase": "verify_m3_idempotency_and_carry_forward", "status": "ok"}
+{"timestamp": "2026-12-26T13:52:10Z", "wait_ms": 2610.3, "input_tokens": 6890, "output_tokens": 3420, "milestone_id": "m4", "phase": "implement_payout_batch_and_bank_recon", "status": "ok"}
+{"timestamp": "2026-12-26T13:55:00Z", "wait_ms": 2150.0, "input_tokens": 5940, "output_tokens": 2380, "milestone_id": "m4", "phase": "verify_m4_full_clearing_and_replay_invariance", "status": "ok"}

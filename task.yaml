@@ -1,0 +1,35 @@
+id: clearing_escrow_netting_lab
+name: Marketplace Clearing Engine Evolution (Escrow, Tiered Netting, Chargebacks, Bank Recon)
+category: backend
+track: B4-payment-clearing-cross-module-evolution
+difficulty: expert
+language: python
+runtime:
+  python: "3.12"
+  database: "postgres:16-alpine"
+  cpus: 2
+  memory_gb: 4
+  offline: true
+  network_policy: internal_bridge_only
+seed: 20265168
+dataset:
+  orders: 2200
+  merchants: 45
+  currencies:
+    - USD
+    - EUR
+    - GBP
+milestones:
+  dag: milestones/DAG.json
+  trace: milestones/trace.jsonl
+  checkpoints_dir: checkpoints
+evaluation:
+  instruction: instruction.md
+  solution: solution/solve.sh
+  patch: solution/reference.patch
+  tests:
+    - tests/test_outputs.py
+    - tests/test_anti_cheat.py
+  verify_all: audit/verify_all.sh
+license: MIT
+author: MuseCCSolver <info@raphaphilippines.org>
